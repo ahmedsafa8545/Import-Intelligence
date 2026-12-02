@@ -78,6 +78,19 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # ---------- Browser: Selenium standalone Chrome (shared by jupyter + ingestion) ----------
+  selenium:                                          # API: http://selenium:4444/wd/hub
+    image: selenium/standalone-chrome:latest         # on ARM/Apple Silicon use selenium/standalone-chromium:latest
+    shm_size: "2gb"                                  # prevents Chrome crashes
+    environment:
+      SE_NODE_MAX_SESSIONS: 2
+      SE_NODE_SESSION_TIMEOUT: 600
+      SE_VNC_NO_PASSWORD: "1"                        # no password for the live viewer
+    ports:
+      - "4444:4444"                                  # WebDriver / status: http://localhost:4444/status
+      - "7900:7900"                                  # watch the browser live: http://localhost:7900
+    restart: unless-stopped
+
   # ---------- Ingestion: requests, selenium, pandas, sqlalchemy ----------
   ingestion:                                         # docker compose exec ingestion python main.py
     build: ./ingestion
@@ -86,6 +99,7 @@ services:
     environment:
       SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
       SQLALCHEMY_DB_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+      SELENIUM_REMOTE_URL: http://selenium:4444/wd/hub   # <-- added
     volumes:
       - ./ingestion:/app
       - ./data/raw_files:/data/raw_files
@@ -93,6 +107,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      selenium:                                      # <-- added
+        condition: service_started
     restart: unless-stopped
 
   # ---------- Testing: Jupyter ----------
@@ -102,9 +118,10 @@ services:
       - ./jupyter/.env                               # API_KEY lives here
     environment:
       JUPYTER_TOKEN: ${JUPYTER_TOKEN}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}        # <-- added: fixes KeyError in notebooks
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}        # fixes KeyError in notebooks
       SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
       SQLALCHEMY_DB_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+      SELENIUM_REMOTE_URL: http://selenium:4444/wd/hub   # <-- added
     ports:
       - "8888:8888"
     volumes:
@@ -115,6 +132,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      selenium:                                      # <-- added
+        condition: service_started
 
   # ---------- Orchestration ----------
   airflow-db:

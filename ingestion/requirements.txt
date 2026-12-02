@@ -1,6 +1,8 @@
-# ingestion/requirements.txt
 requests
 selenium
 pandas
 sqlalchemy
 psycopg[binary]
+beautifulsoup4
+lxml
+python-dotenv

@@ -2,15 +2,13 @@ import os, json, time, requests
 from datetime import datetime, timezone
 import logging
 import os, glob
-from sqlalchemy import URL, create_engine, text
 from requests.exceptions import ConnectionError, HTTPError
+from APIExtractor import APIExtractor
 
 logging.basicConfig(level=logging.INFO)
-class FrankfurterExtractor:
+class FrankfurterExtractor(APIExtractor):
     def __init__(self, URL, start_year, end_year):
-        self.URL = URL
-        self.start_year = start_year
-        self.end_year = end_year
+        APIExtractor.__init__(self, URL, start_year, end_year)
 
     def extract_data(self):
         os.makedirs("data_fx", exist_ok=True)
@@ -44,27 +42,13 @@ class FrankfurterExtractor:
 
             time.sleep(7)  # Sleep for 7 seconds to avoid hitting the API rate limit
         logging.info(f"Completed fetching data from {self.start_year} to {self.end_year}")
-    
-    
-    def load_bronze(self):
-        engine = create_engine(f"postgresql+psycopg://postgres:{os.environ['POSTGRES_PASSWORD']}@db:5432/postgres")
-
-        with engine.begin() as conn:
-            conn.execute(text("CREATE SCHEMA IF NOT EXISTS bronze"))
-            conn.execute(text("CREATE TABLE IF NOT EXISTS bronze.fx_rates_raw (file TEXT, payload JSONB)"))
-            conn.execute(text("TRUNCATE bronze.fx_rates_raw"))  # avoids duplicates on reruns
-
-            for path in sorted(glob.glob("data_fx/*.json")):  # one file per year
-                with open(path) as f:
-                    payload = f.read()
-                conn.execute(text("INSERT INTO bronze.fx_rates_raw VALUES (:f, CAST(:p AS JSONB))"),
-                                {"f": path, "p": payload})
-                logging.info(f"Loaded {path} into bronze.fx_rates_raw")
 
 
 URL = "https://api.frankfurter.dev/v2/rates"
 Start_year = 1994
 End_year = 2026
+table_name = "raw_fx_data"
+directory = "data_fx"
 frankfurter_extractor = FrankfurterExtractor(URL, Start_year, End_year)
 frankfurter_extractor.extract_data()
-frankfurter_extractor.load_bronze()
+frankfurter_extractor.load_bronze(table_name, directory)
