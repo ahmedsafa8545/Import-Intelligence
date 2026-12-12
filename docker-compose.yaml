@@ -1,14 +1,24 @@
 # docker-compose.yml
 # All data lives in ./data on your machine (bind mounts), so `docker compose down` never deletes it.
+#
+# AIRBYTE: runs OUTSIDE this file, via abctl (the supported install, a local kind cluster in Docker):
+#   abctl local install --port 8001   -> UI at http://localhost:8001
+# Airbyte connects to the `db` service below through the published port 5432:
+#   Destination host: host.docker.internal | port: 5432 | db: postgres | default schema: bronze
 x-airflow: &airflow
-  build: ./airflow
+  build: ./airflow                                   # add apache-airflow-providers-airbyte to airflow/requirements.txt
   user: "${AIRFLOW_UID:-50000}:0"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"            # lets Airflow reach Airbyte on the host
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
     SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
     SQLALCHEMY_DB_URL: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+    AIRBYTE_API_URL: http://host.docker.internal:8001   # used by DAGs to trigger Airbyte syncs
+    AIRBYTE_CLIENT_ID: ${AIRBYTE_CLIENT_ID}
+    AIRBYTE_CLIENT_SECRET: ${AIRBYTE_CLIENT_SECRET}
   volumes:
     - ./dags:/opt/airflow/dags
     - ./ingestion:/opt/airflow/ingestion
@@ -23,7 +33,7 @@ x-airflow: &airflow
 
 services:
   # ---------- Warehouse: Supabase Postgres (bronze / silver / gold / ops) ----------
-  db:
+  db:                                                # also the Airbyte destination (published on 5432)
     image: supabase/postgres:15.8.1.060
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -81,33 +91,33 @@ services:
   # ---------- Browser: Selenium standalone Chrome (shared by jupyter + ingestion) ----------
   selenium:                                          # API: http://selenium:4444/wd/hub
     image: selenium/standalone-chrome:latest         # on ARM/Apple Silicon use selenium/standalone-chromium:latest
-    shm_size: "2gb"                                  # prevents Chrome crashes
+    shm_size: "2gb"
     environment:
       SE_NODE_MAX_SESSIONS: 2
       SE_NODE_SESSION_TIMEOUT: 600
-      SE_VNC_NO_PASSWORD: "1"                        # no password for the live viewer
+      SE_VNC_NO_PASSWORD: "1"
     ports:
-      - "4444:4444"                                  # WebDriver / status: http://localhost:4444/status
-      - "7900:7900"                                  # watch the browser live: http://localhost:7900
+      - "4444:4444"
+      - "7900:7900"
     restart: unless-stopped
 
-  # ---------- Ingestion: requests, selenium, pandas, sqlalchemy ----------
+  # ---------- Ingestion: only for sources Airbyte can't cover (e.g. Selenium scraping) ----------
   ingestion:                                         # docker compose exec ingestion python main.py
     build: ./ingestion
     env_file:
-      - ./ingestion/.env                             # API_KEY lives here
+      - ./ingestion/.env
     environment:
       SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
       SQLALCHEMY_DB_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
-      SELENIUM_REMOTE_URL: http://selenium:4444/wd/hub   # <-- added
+      SELENIUM_REMOTE_URL: http://selenium:4444/wd/hub
     volumes:
       - ./ingestion:/app
       - ./data/raw_files:/data/raw_files
-    shm_size: "2gb"                                  # prevents Chromium crashes
+    shm_size: "2gb"
     depends_on:
       db:
         condition: service_healthy
-      selenium:                                      # <-- added
+      selenium:
         condition: service_started
     restart: unless-stopped
 
@@ -115,24 +125,24 @@ services:
   jupyter:                                           # http://localhost:8888
     build: ./jupyter
     env_file:
-      - ./jupyter/.env                               # API_KEY lives here
+      - ./jupyter/.env
     environment:
       JUPYTER_TOKEN: ${JUPYTER_TOKEN}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}        # fixes KeyError in notebooks
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
       SQLALCHEMY_DB_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
-      SELENIUM_REMOTE_URL: http://selenium:4444/wd/hub   # <-- added
+      SELENIUM_REMOTE_URL: http://selenium:4444/wd/hub
     ports:
       - "8888:8888"
     volumes:
       - ./notebooks:/home/jovyan/work
       - ./ingestion:/home/jovyan/ingestion
       - ./data/raw_files:/home/jovyan/raw_files
-    shm_size: "2gb"                                  # prevents Chromium crashes
+    shm_size: "2gb"
     depends_on:
       db:
         condition: service_healthy
-      selenium:                                      # <-- added
+      selenium:
         condition: service_started
 
   # ---------- Orchestration ----------
