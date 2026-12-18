@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import logging
 import os, glob
 import pandas as pd
-from requests.exceptions import ConnectionError, HTTPError
+from requests.exceptions import RequestException
 from APIExtractor import APIExtractor
 from sqlalchemy import create_engine, text
 
@@ -31,18 +31,22 @@ class UNComtradeExtractor(APIExtractor):
                             "includeDesc": "true"
                         }
                 logging.info(f"Fetching {flow} - {year}")
-                try:
-                    response = requests.get(self.URL, headers=headers, params=params)
-                    logging.info(f"Response status code: {response.status_code}")
-                    response.raise_for_status()  # Raise an exception for HTTP errors
-                except ConnectionError as con_err:
-                    logging.error(f"Connection error occurred: {con_err}")
-                    time.sleep(3)
-                    continue  # Skip to the next iteration
-                except HTTPError as http_err:
-                    logging.error(f"HTTP error occurred: {http_err}")
-                    time.sleep(3)
-                    continue  # Skip to the next iteration
+
+                response = None
+                for attempt in range(1, 4):  # 3 tries per year
+                    try:
+                        response = requests.get(self.URL, headers=headers, params=params)
+                        logging.info(f"Response status code: {response.status_code}")
+                        response.raise_for_status()  # Raise an exception for HTTP errors
+                        break
+                    except RequestException as req_err:
+                        logging.error(f"Attempt {attempt} of 3 failed for {flow} - {year}: {req_err}")
+                        response = None
+                        time.sleep(3)
+
+                if response is None:
+                    logging.error(f"Gave up on {flow} - {year} after 3 attempts")
+                    continue  # Skip to the next year
 
                 if response.status_code == 200:
                     records = response.json().get("data", [])

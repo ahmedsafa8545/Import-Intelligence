@@ -1,24 +1,14 @@
 # docker-compose.yml
 # All data lives in ./data on your machine (bind mounts), so `docker compose down` never deletes it.
-#
-# AIRBYTE: runs OUTSIDE this file, via abctl (the supported install, a local kind cluster in Docker):
-#   abctl local install --port 8001   -> UI at http://localhost:8001
-# Airbyte connects to the `db` service below through the published port 5432:
-#   Destination host: host.docker.internal | port: 5432 | db: postgres | default schema: bronze
 x-airflow: &airflow
-  build: ./airflow                                   # add apache-airflow-providers-airbyte to airflow/requirements.txt
+  build: ./airflow
   user: "${AIRFLOW_UID:-50000}:0"
-  extra_hosts:
-    - "host.docker.internal:host-gateway"            # lets Airflow reach Airbyte on the host
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
     SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
     SQLALCHEMY_DB_URL: postgresql+psycopg2://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
-    AIRBYTE_API_URL: http://host.docker.internal:8001   # used by DAGs to trigger Airbyte syncs
-    AIRBYTE_CLIENT_ID: ${AIRBYTE_CLIENT_ID}
-    AIRBYTE_CLIENT_SECRET: ${AIRBYTE_CLIENT_SECRET}
   volumes:
     - ./dags:/opt/airflow/dags
     - ./ingestion:/opt/airflow/ingestion
@@ -33,7 +23,7 @@ x-airflow: &airflow
 
 services:
   # ---------- Warehouse: Supabase Postgres (bronze / silver / gold / ops) ----------
-  db:                                                # also the Airbyte destination (published on 5432)
+  db:
     image: supabase/postgres:15.8.1.060
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -101,7 +91,7 @@ services:
       - "7900:7900"
     restart: unless-stopped
 
-  # ---------- Ingestion: only for sources Airbyte can't cover (e.g. Selenium scraping) ----------
+  # ---------- Ingestion: Selenium scraping and other custom sources ----------
   ingestion:                                         # docker compose exec ingestion python main.py
     build: ./ingestion
     env_file:
